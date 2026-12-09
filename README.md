@@ -16,24 +16,22 @@ Windows inside a Docker container.
 
 ## Local additions
 
-To add a desktop shortcut on Fedora/GNOME:
+A "Windows VM" desktop launcher for Fedora/GNOME. It starts the VM, connects with FreeRDP, and stops the VM when you close the RDP window.
 
-1. Copy the script to your local bin:
+Install it (run it again after you move the repository):
 
-   ```bash
-   cp desktop/windows-vm-connect.sh ~/.local/bin/
-   chmod +x ~/.local/bin/windows-vm-connect.sh
-   ```
+```bash
+desktop/install.sh
+```
 
-2. Edit `desktop/windows-vm-connect.desktop` and replace the `Exec` path with your absolute home directory path.
-   **Note:** `.desktop` files do not expand `$HOME` — you must use the full path (e.g. `/home/youruser/...`).
+The script checks the dependencies (`docker`, `freerdp`, `zenity`, ...), asks for the VM settings when `.env` does not exist, links the launcher into `~/.local/bin`, installs the `.desktop` entry, and pulls the Docker image.
 
-3. Copy the `.desktop` file to your applications folder:
+Behavior:
 
-   ```bash
-   cp desktop/windows-vm-connect.desktop ~/.local/share/applications/
-   update-desktop-database ~/.local/share/applications
-   ```
+- A progress window shows while the VM starts. Click **Cancel** or close the window to stop the start-up. The VM is then stopped.
+- A second click while the VM runs does nothing.
+- On the first start, Windows is installed (30+ minutes). The launcher opens the web viewer at http://127.0.0.1:8006 so you can follow the progress.
+- Logs: `~/.local/state/windows-vm-connect.log`.
 
 ## Features ✨
 
