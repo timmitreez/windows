@@ -125,6 +125,8 @@ cleanup() {
     close_progress
     if [ "$VM_STARTED" -eq 1 ]; then
         echo "Stopping VM..."
+        # Keep the container log: "down" removes the container and its log.
+        docker compose logs --no-color >"${LOG_FILE%.log}-container.log" 2>&1
         notify "Stopping Windows VM..."
         docker compose down
         notify "Windows VM stopped."
@@ -229,36 +231,64 @@ fi
 # --- Wait until Windows accepts the RDP login --------------------------------
 # The RDP port opens as soon as the container exists (docker-proxy), so test
 # a real login with +auth-only instead of an open TCP port.
-DEADLINE=$((SECONDS + MAX_WAIT))
-while :; do
-    timeout 30 xfreerdp +auth-only "${RDP_ARGS[@]}" /log-level:OFF >/dev/null 2>&1 &
-    wait_or_cancel $! && break
+# Returns 0 when Windows accepts a login, 1 when the container has stopped.
+wait_for_rdp() {
+    local deadline=$((SECONDS + $1))
+    while :; do
+        timeout 30 xfreerdp +auth-only "${RDP_ARGS[@]}" /log-level:OFF >/dev/null 2>&1 &
+        wait_or_cancel $! && return 0
+        vm_running || return 1
+        if [ "$SECONDS" -ge "$deadline" ]; then
+            error "Windows did not accept an RDP login after $(($1 / 60)) minutes. Stopping the VM.\n\nSee $LOG_FILE"
+            exit 1
+        fi
+        sleep_or_cancel 3
+    done
+}
 
-    if ! vm_running; then
-        docker compose logs --tail 30
-        error "The Windows container stopped unexpectedly.\n\nSee $LOG_FILE"
-        exit 1
-    fi
-    if [ "$SECONDS" -ge "$DEADLINE" ]; then
-        error "Windows did not accept an RDP login after $((MAX_WAIT / 60)) minutes. Stopping the VM.\n\nSee $LOG_FILE"
-        exit 1
-    fi
-    sleep_or_cancel 3
-done
+crashed() {
+    error "Windows stopped unexpectedly. It may have crashed.\n\nContainer log: ${LOG_FILE%.log}-container.log"
+    exit 1
+}
 
+wait_for_rdp "$MAX_WAIT" || crashed
 close_progress
 
 # --- RDP session -----------------------------------------------------------
-# xfreerdp exits with a code >= 128 when the connection could not be made,
-# and with a code < 128 when an established session ends (closed, logged off).
+# xfreerdp exit codes:
+#   1      Windows ended the session itself: restart or shut down
+#   >= 128 the connection could not be made or was lost
+#   other  the user closed the window or logged off
 notify "Connecting..."
-for attempt in 1 2 3; do
+failures=0
+while :; do
+    started=$SECONDS
     xfreerdp "${RDP_ARGS[@]}" "${DISPLAY_ARGS[@]}" -grab-keyboard
     RC=$?
     echo "xfreerdp exited with code $RC"
-    [ "$RC" -lt 128 ] && exit 0
-    [ "$attempt" -lt 3 ] && sleep 5
-done
 
-error "Could not open the RDP session (xfreerdp exit code $RC). Stopping the VM.\n\nSee $LOG_FILE"
-exit 1
+    if [ "$RC" -eq 1 ]; then
+        # Shut down: the container stops. Restart: RDP comes back.
+        open_progress "Windows is restarting..."
+        sleep_or_cancel 15
+        wait_for_rdp "$BOOT_WAIT" || exit 0
+        close_progress
+        failures=0
+        continue
+    fi
+    [ "$RC" -lt 128 ] && exit 0
+
+    sleep 3
+    vm_running || crashed
+    # A session that ran for a while was lost (e.g. Windows rebooted after a
+    # crash); only repeated quick failures mean RDP itself is broken.
+    [ $((SECONDS - started)) -ge 60 ] && failures=0
+    failures=$((failures + 1))
+    if [ "$failures" -ge 3 ]; then
+        error "Could not open the RDP session (xfreerdp exit code $RC). Stopping the VM.\n\nSee $LOG_FILE"
+        exit 1
+    fi
+    open_progress "Reconnecting to Windows..."
+    wait_for_rdp "$BOOT_WAIT" || crashed
+    close_progress
+done
