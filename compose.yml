@@ -9,6 +9,9 @@ services:
       DISK_SIZE: "$SELECTED_DISK"
       USERNAME: "$USERNAME"
       PASSWORD: "$PASSWORD"
+      # On a blue screen QEMU would power the VM off at once (no crash dump).
+      # Let Windows handle it: write the dump, then reboot (desktop/oem/install.bat).
+      ARGUMENTS: "-action panic=none"
     devices:
       - /dev/kvm
       - /dev/net/tun
@@ -21,5 +24,6 @@ services:
     volumes:
       - $HOME/.windows:/storage
       - $HOME/Windows:/shared
+      - ./desktop/oem:/oem  # first-install script (restart after a crash)
     restart: "no"  # the desktop launcher owns the VM lifecycle
     stop_grace_period: 2m

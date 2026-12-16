@@ -33,6 +33,21 @@ Behavior:
 - On the first start, Windows is installed (30+ minutes). The launcher opens the web viewer at http://127.0.0.1:8006 so you can follow the progress.
 - Logs: `~/.local/state/windows-vm-connect.log`.
 
+The VM has no GPU acceleration. dockur's shared GPU mode (`GPU=Y`, VMware SVGA 3D adapter) was tested on
+2026-12-16 with image 6.06 and dropped: Windows stopped with blue screen 0x109 about 4 minutes after each
+boot. The adapter gives only Direct3D feature level 9_3, and RDP sessions cannot use it. Real GPU power
+needs PCI passthrough.
+
+After a blue screen, Windows writes a crash dump (`C:\Windows\Minidump`) and restarts, and the launcher
+reconnects. Two settings make this work. `compose.yml` stops QEMU from powering off on a guest panic
+(`-action panic=none`), and `desktop/oem/install.bat` turns automatic restart back on (dockur turns it off).
+For an install made before this change, run once in an administrator terminal in Windows:
+
+```bat
+bcdedit /set "{current}" nocrashautoreboot off
+reg add "HKLM\SYSTEM\CurrentControlSet\Control\CrashControl" /v AutoReboot /t REG_DWORD /d 1 /f
+```
+
 ## Features ✨
 
 - Runs Windows inside a Docker container
